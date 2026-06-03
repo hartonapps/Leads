@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Maps Lead Finder</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <div class="bg-orb orb-a"></div>
+    <div class="bg-orb orb-b"></div>
+    <div class="bg-grid"></div>
+
+    <main class="shell">
+      <section class="hero panel">
+        <div class="hero-copy">
+          <div class="eyebrow">Local browser automation</div>
+          <h1>Google Maps lead finder with a production-grade workflow.</h1>
+          <p class="lede">
+            Search businesses by keyword and location, scrape structured lead data from
+            Google Maps in your local Chromium session, and export clean CSV in one pass.
+          </p>
+
+          <div class="hero-metrics">
+            <div class="metric">
+              <span class="metric-label">Backend</span>
+              <strong>Local-only</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Output</span>
+              <strong>Table + CSV</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Browser</span>
+              <strong>Chromium</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="status-card">
+          <div class="status-topline">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusLabel">Idle</span>
+          </div>
+          <div class="status-message" id="statusMessage">
+            Enter a keyword and location to start a new scrape session.
+          </div>
+          <div class="status-grid">
+            <div>
+              <span class="status-kicker">Last query</span>
+              <strong id="lastQuery">None</strong>
+            </div>
+            <div>
+              <span class="status-kicker">Results</span>
+              <strong id="resultCount">0</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="control-panel panel">
+        <form id="searchForm" class="search-form">
+          <div class="field">
+            <label for="keyword">Search keyword</label>
+            <input
+              id="keyword"
+              name="keyword"
+              type="text"
+              placeholder="e.g. barbers, dentists, restaurants"
+              autocomplete="off"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="location">Location</label>
+            <input
+              id="location"
+              name="location"
+              type="text"
+              placeholder="e.g. Lagos, London, Dubai"
+              autocomplete="off"
+              required
+            />
+          </div>
+
+          <div class="field compact">
+            <label for="maxResults">Max leads</label>
+            <input id="maxResults" name="maxResults" type="number" min="1" max="200" value="25" />
+          </div>
+
+          <div class="field toggle">
+            <label class="switch">
+              <input id="headless" name="headless" type="checkbox" />
+              <span class="switch-ui"></span>
+            </label>
+            <div>
+              <strong>Headless mode</strong>
+              <p>Run the browser hidden after you validate the workflow.</p>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button id="searchButton" type="submit" class="primary-btn">
+              <span class="btn-text">Search Google Maps</span>
+              <span class="btn-spinner" aria-hidden="true"></span>
+            </button>
+            <button id="downloadButton" type="button" class="secondary-btn" disabled>
+              Download CSV
+            </button>
+          </div>
+        </form>
+
+        <div class="pipeline">
+          <div class="pipeline-item">
+            <span>1</span>
+            <div>
+              <strong>Query dispatch</strong>
+              <p>Frontend sends the request to the local Node backend.</p>
+            </div>
+          </div>
+          <div class="pipeline-item">
+            <span>2</span>
+            <div>
+              <strong>Browser session</strong>
+              <p>Playwright opens Chromium and performs the Maps search.</p>
+            </div>
+          </div>
+          <div class="pipeline-item">
+            <span>3</span>
+            <div>
+              <strong>Structured output</strong>
+              <p>Business rows are cleaned, deduped, and rendered in the table.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="results-panel panel">
+        <div class="panel-header">
+          <div>
+            <div class="eyebrow">Lead table</div>
+            <h2>Scraped businesses</h2>
+          </div>
+          <div class="results-summary">
+            <span id="summaryText">No search yet</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Business</th>
+                <th>Address</th>
+                <th>Phone</th>
+                <th>Rating</th>
+                <th>Website</th>
+                <th>Maps</th>
+              </tr>
+            </thead>
+            <tbody id="resultsBody">
+              <tr class="empty-row">
+                <td colspan="6">
+                  Run a search to populate the table with structured lead data.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <template id="rowTemplate">
+      <tr>
+        <td>
+          <div class="business-cell">
+            <strong class="name"></strong>
+            <span class="category"></span>
+          </div>
+        </td>
+        <td class="address"></td>
+        <td class="phone"></td>
+        <td class="rating"></td>
+        <td class="website"></td>
+        <td class="maps"></td>
+      </tr>
+    </template>
+  </body>
+</html>

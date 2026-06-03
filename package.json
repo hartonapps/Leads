@@ -1,0 +1,19 @@
+{
+  "name": "maps-scraper",
+  "version": "1.0.0",
+  "description": "Local Google Maps lead finder with Playwright automation.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node --check server.js && node --check scraper.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "playwright": "^1.60.0"
+  },
+  "devDependencies": {}
+}
