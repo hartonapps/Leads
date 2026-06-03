@@ -75,7 +75,7 @@ async function dismissConsent(page) {
   }
 }
 
-async function collectListingUrls(page, maxResults) {
+async function collectListingUrls(page, maxResults, signal) {
   const collected = new Set();
   const feed = page.locator('[role="feed"]');
   const feedExists = await feed.count().catch(() => 0);
@@ -85,6 +85,9 @@ async function collectListingUrls(page, maxResults) {
   let lastCount = 0;
 
   for (let step = 0; step < 30 && collected.size < maxResults && staleRounds < 3; step += 1) {
+    if (signal && signal.aborted) {
+      throw new Error('Aborted');
+    }
     const urls = await page
       .locator('a[href*="/maps/place/"]')
       .evaluateAll((anchors) =>
@@ -171,6 +174,43 @@ async function extractListingDetails(page, placeUrl) {
     (await safeText(page.locator('[data-item-id="title"] + div'))) ||
     "";
 
+  // Try to find an email address on the Maps pane first (mailto links)
+  let email = "";
+  try {
+    const mailto = await safeAttribute(page.locator('a[href^="mailto:"]'), "href");
+    if (mailto) {
+      email = normalizeText(mailto).replace(/^mailto:/i, "").split("?")[0];
+    }
+  } catch {
+    // ignore
+  }
+
+  // If no email found on Maps, try visiting the website (if available)
+  if (!email && website) {
+    let tempPage;
+    try {
+      tempPage = await page.context().newPage();
+      await tempPage.goto(website, { waitUntil: "domcontentloaded", timeout: 10000 }).catch(() => {});
+      const mailtoSite = await safeAttribute(tempPage.locator('a[href^="mailto:"]'), "href");
+      if (mailtoSite) {
+        email = normalizeText(mailtoSite).replace(/^mailto:/i, "").split("?")[0];
+      }
+      if (!email) {
+        const html = await tempPage.content().catch(() => "");
+        const m = html.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/i);
+        if (m) {
+          email = m[0];
+        }
+      }
+    } catch {
+      // Ignore website scraping failures
+    } finally {
+      if (tempPage) {
+        await tempPage.close().catch(() => {});
+      }
+    }
+  }
+
   const details = {
     name,
     mapsUrl: page.url(),
@@ -179,6 +219,7 @@ async function extractListingDetails(page, placeUrl) {
     rating: normalizeText(rating).replace(/^\D+/, ""),
     website,
     category,
+    email,
   };
 
   return details;
@@ -203,6 +244,8 @@ async function scrapeGoogleMaps({
   headless = false,
   executablePath,
   onProgress,
+  signal,
+  concurrency = 3,
 }) {
   const browser = await chromium.launch({
     executablePath,
@@ -239,37 +282,91 @@ async function scrapeGoogleMaps({
     await dismissConsent(page);
     await page.waitForTimeout(2500);
 
-    const listingUrls = await collectListingUrls(page, maxResults);
+    const listingUrls = await collectListingUrls(page, maxResults, signal);
     const results = [];
 
-    for (let i = 0; i < listingUrls.length; i += 1) {
-      const placeUrl = listingUrls[i];
-      if (page._leadFinderProgress) {
-        page._leadFinderProgress({
-          phase: "extracting",
-          total: listingUrls.length,
-          current: i,
-          message: `Extracting lead ${i + 1} of ${listingUrls.length}`,
-        });
-      }
-      try {
-        const detail = await extractListingDetails(page, placeUrl);
-        if (!isUseful(detail.name)) {
-          continue;
+    // Parallel extraction using multiple pages/workers
+    const totalToExtract = listingUrls.length;
+    const workerCount = Math.max(1, Math.min(Number(concurrency) || 3, 12, totalToExtract));
+    let index = 0;
+    let processed = 0;
+
+    const workers = [];
+    const workerPages = [];
+    for (let w = 0; w < workerCount; w += 1) {
+      const workerPage = await context.newPage();
+      workerPages.push(workerPage);
+      workers.push((async () => {
+        while (true) {
+          if (signal && signal.aborted) {
+            throw new Error('Aborted');
+          }
+          const i = index++;
+          if (i >= listingUrls.length) break;
+          const placeUrl = listingUrls[i];
+          const ordinal = i + 1;
+          if (page._leadFinderProgress) {
+            page._leadFinderProgress({
+              phase: 'extracting',
+              total: totalToExtract,
+              current: ordinal,
+              message: `Extracting ${ordinal}/${totalToExtract}`,
+            });
+          }
+          try {
+            const detail = await extractListingDetails(workerPage, placeUrl);
+            if (isUseful(detail.name)) {
+              results.push(detail);
+              processed += 1;
+              if (page._leadFinderProgress) {
+                page._leadFinderProgress({
+                  phase: 'extracted',
+                  total: totalToExtract,
+                  current: processed,
+                  message: `Scraped ${processed}/${totalToExtract} - ${detail.name}`,
+                });
+              }
+            } else {
+              processed += 1;
+              if (page._leadFinderProgress) {
+                page._leadFinderProgress({
+                  phase: 'extracted',
+                  total: totalToExtract,
+                  current: processed,
+                  message: `Scraped ${processed}/${totalToExtract} - (no name)`,
+                });
+              }
+            }
+          } catch (error) {
+            processed += 1;
+            results.push({
+              name: '',
+              mapsUrl: placeUrl,
+              address: '',
+              phone: '',
+              rating: '',
+              website: '',
+              category: '',
+              error: error && error.message ? error.message : String(error),
+            });
+            if (page._leadFinderProgress) {
+              page._leadFinderProgress({
+                phase: 'extracted',
+                total: totalToExtract,
+                current: processed,
+                message: `Scraped ${processed}/${totalToExtract} - (error)`,
+              });
+            }
+          }
         }
-        results.push(detail);
-      } catch (error) {
-        results.push({
-          name: "",
-          mapsUrl: placeUrl,
-          address: "",
-          phone: "",
-          rating: "",
-          website: "",
-          category: "",
-          error: error.message,
-        });
-      }
+      })());
+    }
+
+    try {
+      await Promise.all(workers);
+    } finally {
+      // close worker pages
+      await Promise.all(workerPages.map((p) => p.close().catch(() => {})));
     }
 
     if (page._leadFinderProgress) {
@@ -295,6 +392,7 @@ async function scrapeGoogleMaps({
         rating: row.rating || "",
         website: row.website || "",
         category: row.category || "",
+        email: row.email || "",
       }));
   } finally {
     if (page._leadFinderProgress) {

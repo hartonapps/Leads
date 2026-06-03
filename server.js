@@ -113,6 +113,7 @@ async function handleSearch(req, res) {
   const location = normalizeInput(body.location);
   const maxResults = Math.min(Math.max(Number(body.maxResults || 25), 1), 200);
   const headless = Boolean(body.headless);
+  const concurrency = Math.min(Math.max(Number(body.concurrency || process.env.CONCURRENCY || 3), 1), 12);
 
   if (!keyword || !location) {
     sendJson(res, 400, {
@@ -123,10 +124,8 @@ async function handleSearch(req, res) {
 
   const chromiumPath = detectChromiumExecutable();
   if (!chromiumPath) {
-    sendJson(res, 500, {
-      error: "No Chromium or Chrome executable was found. Set CHROMIUM_PATH to your browser executable.",
-    });
-    return;
+    // Don't fail — try to use Playwright's bundled browser if available (postinstall)
+    console.warn('No Chromium/Chrome executable detected; attempting to use Playwright bundled browser if installed.');
   }
 
   const job = {
@@ -137,13 +136,16 @@ async function handleSearch(req, res) {
   activeJob = job;
 
   try {
-    const results = await scrapeGoogleMaps({
-      keyword,
-      location,
-      maxResults,
-      headless,
-      executablePath: chromiumPath,
-    });
+    const results = await scrapeGoogleMaps(Object.assign(
+      {
+        keyword,
+        location,
+        maxResults,
+        headless,
+        concurrency,
+      },
+      chromiumPath ? { executablePath: chromiumPath } : {}
+    ));
 
     sendJson(res, 200, {
       query: { keyword, location, maxResults, headless },
@@ -152,7 +154,7 @@ async function handleSearch(req, res) {
       csv: buildCsv(results),
       startedAt: job.startedAt,
       finishedAt: new Date().toISOString(),
-      browserPath: chromiumPath,
+      browserPath: chromiumPath || null,
     });
   } catch (error) {
     sendJson(res, 500, {
